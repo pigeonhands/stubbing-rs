@@ -1,6 +1,16 @@
 stubbing
 ========
 
+[![crates-badge]][crates]
+[![docs-badge]][docs]
+![License][license-badge]
+
+[crates-badge]: https://img.shields.io/crates/v/stubbing.svg?style=for-the-badge&color=fc8d62&logo=rust
+[crates]: https://crates.io/crates/stubbing
+[docs-badge]: https://img.shields.io/badge/docs.rs-stubbing-66c2a5?style=for-the-badge&labelColor=555555&logo=docs.rs
+[docs]: https://docs.rs/stubbing
+[license-badge]: https://img.shields.io/crates/l/stubbing.svg?style=for-the-badge
+
 Put generated machine code into memory.
 
 - **`os`**: the host's memory and module primitives behind an `Os` trait (Linux, Windows).
