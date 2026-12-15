@@ -25,7 +25,7 @@ use std::ptr::NonNull;
 use crate::error::{Error, Result};
 use crate::mem::MemoryError;
 
-mod dual;
+pub(crate) mod dual;
 mod sealed;
 
 pub use dual::DualMappedArena;

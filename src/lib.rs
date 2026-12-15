@@ -7,6 +7,7 @@
 //! - [`arena`]: places code in executable memory, never making running code writable.
 //! - [`patch`]: overwrites live code in this process without making it non-executable.
 //! - [`module`]: loads modules and looks up their symbols.
+//! - [`stub`]: assembles multi-part code with data slots at its final address.
 //! - [`x86`]: the re-exported x86 assembler and decoder.
 //!
 //! # Features
@@ -30,6 +31,7 @@ pub mod os;
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
 pub mod patch;
+pub mod stub;
 #[cfg(feature = "x86")]
 pub mod x86;
 

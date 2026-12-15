@@ -24,6 +24,24 @@ pub enum Error {
     #[error("assembling the code failed")]
     Assemble,
 
+    /// A stub's parts kept moving between assembly passes, so their
+    /// addresses never settled.
+    #[error("stub layout did not settle after {0} assembly passes")]
+    UnstableLayout(usize),
+
+    /// A stub part was used without being defined.
+    #[error("stub part {0} was never defined")]
+    UndefinedPart(usize),
+
+    /// A value doesn't fit in the data slot it was written to.
+    #[error("value {value:#x} does not fit in a {width} byte slot")]
+    SlotOverflow {
+        /// The value written.
+        value: u64,
+        /// The slot's width in bytes.
+        width: usize,
+    },
+
     /// Any other error from a custom arena or assembler.
     #[error(transparent)]
     Other(Box<dyn std::error::Error + Send + Sync>),
