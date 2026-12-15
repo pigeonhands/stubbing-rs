@@ -108,8 +108,9 @@ pub trait Os {
     /// [`close_module`](Os::close_module).
     fn loaded_module(name: &OsStr) -> Result<(ModuleHandle, bool)>;
 
-    /// The main program's module.
-    fn current_module() -> Result<ModuleHandle>;
+    /// The main program's module. Returns whether the handle holds a
+    /// reference, as for [`loaded_module`](Os::loaded_module).
+    fn current_module() -> Result<(ModuleHandle, bool)>;
 
     /// Release a reference taken by [`open_module`](Os::open_module) or
     /// [`loaded_module`](Os::loaded_module).

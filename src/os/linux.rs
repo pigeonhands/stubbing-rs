@@ -242,10 +242,10 @@ impl Os for Linux {
             .ok_or_else(|| module_error(name))
     }
 
-    fn current_module() -> Result<ModuleHandle> {
+    fn current_module() -> Result<(ModuleHandle, bool)> {
         let handle = unsafe { libc::dlopen(std::ptr::null(), libc::RTLD_LAZY) };
         NonNull::new(handle)
-            .map(ModuleHandle)
+            .map(|handle| (ModuleHandle(handle), true))
             .ok_or_else(|| MemoryError::CantFindModule("<main program>".into()))
     }
 

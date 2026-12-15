@@ -6,6 +6,7 @@
 //! - [`arch`]: instruction sets code can be generated for (by feature, on any host).
 //! - [`arena`]: places code in executable memory, never making running code writable.
 //! - [`patch`]: overwrites live code in this process without making it non-executable.
+//! - [`module`]: loads modules and looks up their symbols.
 //! - [`x86`]: the re-exported x86 assembler and decoder.
 //!
 //! # Features
@@ -17,6 +18,8 @@ pub mod arch;
 pub mod arena;
 pub mod error;
 pub mod mem;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod module;
 // Only code that runs in this process needs an OS implementation;
 // assembling code for any `arch` works on every host.
 #[cfg(any(target_os = "linux", target_os = "windows"))]

@@ -204,10 +204,10 @@ impl Os for Windows {
             .ok_or_else(|| module_error(name))
     }
 
-    fn current_module() -> Result<ModuleHandle> {
+    fn current_module() -> Result<(ModuleHandle, bool)> {
         let handle = unsafe { GetModuleHandleW(std::ptr::null()) };
         NonNull::new(handle)
-            .map(ModuleHandle)
+            .map(|handle| (ModuleHandle(handle), false))
             .ok_or_else(|| MemoryError::CantFindModule("<main program>".into()))
     }
 
