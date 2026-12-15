@@ -27,10 +27,12 @@ use crate::mem::Result;
 #[cfg(target_os = "linux")]
 mod alias;
 mod protect;
+mod reversible;
 
 #[cfg(target_os = "linux")]
 pub use alias::AliasPatcher;
 pub use protect::ProtectPatcher;
+pub use reversible::Patch;
 
 /// The patch writer used by hooks that don't pick one explicitly.
 #[cfg(target_os = "linux")]
@@ -161,6 +163,28 @@ mod tests {
             line.contains(" r-xs ") && line.contains("memfd:stubbing"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn reversible_patch_toggles() {
+        let patcher = ProtectPatcher::new();
+        let target = SealedArena::new()
+            .place(None, &mut |_| Ok(RETURN_1.to_vec()))
+            .unwrap();
+        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(target.as_ptr()) };
+
+        let mut patch = unsafe { Patch::new(&patcher, target, SET_2.to_vec()) };
+        assert_eq!(patch.original(), &RETURN_1[..SET_2.len()]);
+        for _ in 0..2 {
+            unsafe { patch.apply().unwrap() };
+            unsafe { patch.apply().unwrap() }; // already applied: nothing to do
+            assert!(patch.is_applied());
+            assert_eq!(f(), 2);
+            unsafe { patch.remove().unwrap() };
+            unsafe { patch.remove().unwrap() };
+            assert!(!patch.is_applied());
+            assert_eq!(f(), 1);
+        }
     }
 
     #[test]
