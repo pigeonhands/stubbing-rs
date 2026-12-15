@@ -19,6 +19,11 @@ pub enum Error {
     #[error(transparent)]
     X86(#[from] iced_x86::IcedError),
 
+    /// x86 code couldn't be moved to a new address.
+    #[cfg(feature = "x86")]
+    #[error(transparent)]
+    Relocate(#[from] crate::x86::relocate::RelocateError),
+
     /// The code's assembler failed with an error of the caller's own type,
     /// which typed helpers hand back to the caller instead.
     #[error("assembling the code failed")]

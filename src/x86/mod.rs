@@ -4,6 +4,7 @@
 //! - [`emit`]: instruction sequences, such as jumping through a pointer with
 //!   every register preserved.
 //! - [`jump`]: the shortest jump from one address to another.
+//! - [`relocate`]: move instructions to a new address.
 //!
 //! The assembler and decoder are re-exported so dependents never need their
 //! own `iced-x86` dependency (and can't end up with a mismatched version).
@@ -18,6 +19,7 @@
 
 pub mod emit;
 pub mod jump;
+pub mod relocate;
 
 use iced_x86::code_asm::{CodeAssembler, CodeLabel};
 
