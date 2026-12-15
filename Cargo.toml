@@ -1,0 +1,40 @@
+[package]
+name = "stubbing"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Place generated machine code into memory: executable arenas, live code patching, module lookup and a multi-part stub assembler"
+readme = "README.md"
+
+[features]
+default = ["x86"]
+# The x86 / x86_64 instruction sets: their `Arch` types, the iced-x86 stub
+# backend and the `stubbing::x86` re-exports. Builds on any host.
+x86 = ["dep:iced-x86"]
+# The Intel syntax formatter, for disassembling x86 code (tests, tools).
+x86-format = ["x86", "iced-x86/intel"]
+
+[dependencies]
+iced-x86 = { version = "1.21", default-features = false, optional = true, features = [
+    "std",
+    "decoder",
+    "encoder",
+    "block_encoder",
+    "code_asm",
+    "instr_info",
+] }
+thiserror = "2.0.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.182"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+] }
