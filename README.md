@@ -78,13 +78,22 @@ let out = Stub::<X86_64>::new()
 assert_eq!(out.bytes(), [0xB8, 42, 0, 0, 0, 0xC3]);
 ```
 
-Look up a symbol and patch live code:
+Look up a symbol, and redirect it with a reversible patch:
 
 ```rust
+use stubbing::arch::HostArch;
 use stubbing::module::Module;
-use stubbing::patch::{DefaultPatcher, PatchWriter};
+use stubbing::patch::{DefaultPatcher, Patch};
+use stubbing::x86::jump::jump;
+
+extern "C" fn my_cos(_: f64) -> f64 { 42.0 }
+
+static PATCHER: DefaultPatcher = DefaultPatcher::new();
 
 let libm = unsafe { Module::open("libm.so.6")? };
-let cos = libm.symbol(c"cos")?;
-unsafe { DefaultPatcher::new().write(cos.cast(), &jmp_bytes)? };
+let cos = libm.symbol(c"cos")?.cast::<u8>();
+let bytes = jump::<HostArch>(cos.as_ptr() as u64, my_cos as u64)?; // shortest jump that reaches
+let mut patch = unsafe { Patch::new(&PATCHER, cos, bytes) };      // remembers the original bytes
+unsafe { patch.apply()? };  // calls to cos now run my_cos
+unsafe { patch.remove()? }; // and are back to normal
 ```
