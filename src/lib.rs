@@ -55,6 +55,22 @@
 //! - `x86-format`: the Intel syntax formatter
 //!   (`stubbing::x86::iced::IntelFormatter`), for disassembling x86 code.
 //!
+//! # Limitations
+//!
+//! - **`fork`:** on Linux, [`DualMappedArena`](arena::DualMappedArena)
+//!   chunks and pages swapped by [`AliasPatcher`](patch::AliasPatcher) are
+//!   shared memory (memfd). A forked child shares them with its parent: code
+//!   either places, and patches either makes through an `AliasPatcher`, are
+//!   seen by both.
+//! - **Shadow stacks (CET):** on x86_64,
+//!   [`x86::emit::jmp_to_pointer_at`] and
+//!   [`x86::emit::call_pointer_at`] (used by [`x86::relocate`] for indirect
+//!   jumps and calls whose pointer is out of reach) jump with `ret`, which a
+//!   hardware shadow stack rejects.
+//! - **Unwinding:** placed code has no unwind information. Exceptions (SEH
+//!   or C++), `longjmp` and backtraces that walk through it may not get
+//!   past it, mostly on Windows x64.
+//!
 //! # Example: raw bytes into an arena
 //!
 //! [`arena::place`] hands `assemble` the address the code will run at (for

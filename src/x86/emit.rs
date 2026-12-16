@@ -38,6 +38,9 @@ use super::X86Family;
 /// ```
 /// On x86: `jmp [address]`.
 ///
+/// The x86_64 sequence returns to an address that was never called, so it
+/// faults under a hardware shadow stack (CET).
+///
 /// ```
 /// use stubbing::arch::{X86, X86_64};
 /// use stubbing::x86::asm::*;
@@ -68,6 +71,9 @@ pub fn jmp_to_pointer_at<A: X86Family>(
 
 /// Call the pointer stored at `address`. The callee sees the normal stack
 /// layout and returns to whatever is emitted next, which must be something.
+///
+/// On x86_64 this goes through [`jmp_to_pointer_at`], so it shares its
+/// shadow stack (CET) limitation.
 ///
 /// On x86_64 this calls a thunk that jumps through the pointer (see
 /// [`jmp_to_pointer_at`]), then skips over the thunk:
