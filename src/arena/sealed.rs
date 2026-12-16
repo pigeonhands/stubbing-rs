@@ -9,6 +9,24 @@ use crate::os::{self, Host, Os};
 /// read/execute once the code is copied in and never written again.
 /// Executable memory never changes protection after it can be run, at the
 /// cost of at least a page per hook.
+///
+/// Useful where mapping memory twice is not allowed or wanted. Its
+/// [`write_at`](CodeArena::write_at) makes the pages briefly writable (and
+/// not executable), so only use it on code nothing is running.
+///
+/// ```
+/// use stubbing::arena::{CodeArena, SealedArena};
+/// use stubbing::mem::Protection;
+/// use stubbing::os::{Host, Os};
+///
+/// let arena = SealedArena::new();
+/// let code = arena.place(None, &mut |_| Ok(vec![0xB8, 7, 0, 0, 0, 0xC3])).unwrap();
+/// assert_eq!(Host::query_protection(code).unwrap(), Protection::ReadExecute);
+/// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
+/// let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(code.as_ptr()) };
+/// assert_eq!(f(), 7);
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct SealedArena;
 

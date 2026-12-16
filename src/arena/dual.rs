@@ -40,6 +40,29 @@ impl Chunk {
 /// Maps each chunk twice: code is written through a read/write view and run
 /// from a separate read/execute view of the same memory. Executable memory
 /// never changes protection, so chunks are shared between hooks.
+///
+/// Chunks are 64KB (or as big as the code needs) and mapped on first use;
+/// code placed one after another is packed together.
+///
+/// ```
+/// use stubbing::arena::{CodeArena, DualMappedArena};
+/// use stubbing::mem::Protection;
+/// use stubbing::os::{Host, Os};
+///
+/// static ARENA: DualMappedArena = DualMappedArena::new();
+///
+/// let first = ARENA.place(None, &mut |_| Ok(vec![0xB8, 1, 0, 0, 0, 0xC3])).unwrap();
+/// let second = ARENA.place(None, &mut |_| Ok(vec![0xC3])).unwrap();
+/// assert_eq!(second.as_ptr() as usize, first.as_ptr() as usize + 6); // same chunk
+/// assert_eq!(Host::query_protection(first).unwrap(), Protection::ReadExecute);
+///
+/// // Change `mov eax, 1` to `mov eax, 2` through the writable view.
+/// unsafe { ARENA.write_at(first.as_ptr() as usize + 1, &[2]).unwrap() };
+/// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
+/// let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(first.as_ptr()) };
+/// assert_eq!(f(), 2);
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct DualMappedArena {
     chunks: Mutex<Vec<Chunk>>,

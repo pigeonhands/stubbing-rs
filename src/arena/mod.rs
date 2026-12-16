@@ -31,14 +31,82 @@ mod sealed;
 pub use dual::DualMappedArena;
 pub use sealed::SealedArena;
 
-/// The arena to use when there's no reason to pick another.
+/// The arena to use when there's no reason to pick another: a
+/// [`DualMappedArena`], which packs many pieces of code into shared chunks.
+///
+/// Arenas never free their code, so keep one in a `static` (its
+/// constructor is `const`) and share it.
+///
+/// ```
+/// use stubbing::arena::{CodeArena, DefaultArena};
+///
+/// static ARENA: DefaultArena = DefaultArena::new();
+///
+/// let ret = ARENA.place(None, &mut |_| Ok(vec![0xC3])).unwrap(); // ret
+/// # #[cfg(any(target_arch = "x86", target_arch = "x86_64"))] {
+/// let f: extern "C" fn() = unsafe { std::mem::transmute(ret.as_ptr()) };
+/// f();
+/// # }
+/// ```
 pub type DefaultArena = DualMappedArena;
 
-/// Assembles code to run at the given address.
+/// Assembles code to run at the given address: the callback
+/// [`CodeArena::place`] takes.
+///
+/// ```
+/// use stubbing::arena::{Assemble, CodeArena, SealedArena};
+///
+/// // A `jmp rel32` to `target`, which depends on where it is placed.
+/// let target: usize = 0x1000;
+/// let mut jmp_to_target = |at: usize| {
+///     let rel = (target as isize).wrapping_sub(at as isize + 5) as i32;
+///     let mut code = vec![0xE9];
+///     code.extend_from_slice(&rel.to_le_bytes());
+///     Ok(code)
+/// };
+/// let assemble: &mut Assemble = &mut jmp_to_target;
+/// let at = SealedArena::new().place(None, assemble).unwrap();
+/// assert_eq!(unsafe { at.as_ptr().read() }, 0xE9);
+/// ```
 pub type Assemble<'a> = dyn FnMut(usize) -> Result<Vec<u8>> + 'a;
 
 /// A place to put generated code without ever making running code
 /// non-executable.
+///
+/// [`DualMappedArena`] and [`SealedArena`] implement it; anything that
+/// hands out executable memory can, for example to wrap another arena:
+///
+/// ```
+/// use std::ptr::NonNull;
+/// use std::sync::atomic::{AtomicUsize, Ordering};
+///
+/// use stubbing::arena::{Assemble, CodeArena, DefaultArena};
+///
+/// /// Counts the bytes placed in an inner arena.
+/// #[derive(Debug, Default)]
+/// struct Counting {
+///     inner: DefaultArena,
+///     bytes: AtomicUsize,
+/// }
+///
+/// impl CodeArena for Counting {
+///     fn place(&self, near: Option<usize>, assemble: &mut Assemble) -> stubbing::Result<NonNull<u8>> {
+///         self.inner.place(near, &mut |at| {
+///             let code = assemble(at)?;
+///             self.bytes.fetch_add(code.len(), Ordering::Relaxed);
+///             Ok(code)
+///         })
+///     }
+///
+///     unsafe fn write_at(&self, at: usize, bytes: &[u8]) -> stubbing::Result<()> {
+///         unsafe { self.inner.write_at(at, bytes) }
+///     }
+/// }
+///
+/// let arena = Counting::default();
+/// arena.place(None, &mut |_| Ok(vec![0xB8, 1, 0, 0, 0, 0xC3])).unwrap();
+/// assert_eq!(arena.bytes.load(Ordering::Relaxed), 6);
+/// ```
 pub trait CodeArena: Debug + Send + Sync {
     /// Place code in the arena, preferably within near-branch range of
     /// `near` (see [`os::in_near_range`](crate::os::in_near_range)), and
@@ -67,6 +135,33 @@ pub trait CodeArena: Debug + Send + Sync {
 
 /// [`CodeArena::place`] with an `assemble` that returns the caller's own
 /// error type, which is handed back unchanged if it fails.
+///
+/// The error type only needs `From<stubbing::Error>`, for failures of the
+/// arena itself.
+///
+/// ```
+/// use stubbing::arena::{self, DefaultArena};
+///
+/// #[derive(Debug)]
+/// enum MyError {
+///     TooFar(usize),
+///     Stubbing(stubbing::Error),
+/// }
+/// impl From<stubbing::Error> for MyError {
+///     fn from(err: stubbing::Error) -> Self {
+///         MyError::Stubbing(err)
+///     }
+/// }
+///
+/// static ARENA: DefaultArena = DefaultArena::new();
+///
+/// // Code that can only run at address 0x1000.
+/// let result = arena::place(&ARENA, None, |at| match at {
+///     0x1000 => Ok(vec![0xC3]),
+///     _ => Err(MyError::TooFar(at)),
+/// });
+/// assert!(matches!(result, Err(MyError::TooFar(_))));
+/// ```
 pub fn place<E, F>(
     arena: &(impl CodeArena + ?Sized),
     near: Option<usize>,
