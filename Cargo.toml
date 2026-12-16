@@ -5,6 +5,7 @@ edition = "2024"
 license = "MIT"
 description = "Place generated machine code into memory: executable arenas, live code patching, module lookup and a multi-part stub assembler"
 readme = "README.md"
+repository = "https://github.com/pigeonhands/stubbing-rs"
 
 [features]
 default = ["x86"]
