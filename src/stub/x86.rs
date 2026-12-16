@@ -22,7 +22,11 @@ macro_rules! iced_backend {
             }
 
             fn set_label(a: &mut CodeAssembler, label: &mut CodeLabel) -> Result<(), Error> {
-                Ok(a.set_label(label)?)
+                // Anchor the label to a zero-size instruction, so it has a
+                // position even if nothing follows it (an empty part) and
+                // never shares an instruction with a label the part sets.
+                a.set_label(label)?;
+                Ok(a.zero_bytes()?)
             }
 
             fn emit_bytes(a: &mut CodeAssembler, bytes: &[u8]) -> Result<(), Error> {

@@ -44,6 +44,39 @@ fn x86_64_parts_refer_to_each_other() {
     assert_eq!(out.part(other), [0xC3]);
 }
 
+/// A part that emits nothing sits where the next part starts (or at the
+/// end); a part may also label its own first instruction.
+#[test]
+fn empty_parts_and_parts_that_set_labels() {
+    let mut stub = Stub::<X86_64>::new();
+    let entry = stub.code_part();
+    let empty = stub.code_part();
+    let body = stub.code_part();
+    let last = stub.code_part();
+    stub.define(entry, move |a, l| {
+        a.jmp(l[empty])?;
+        Ok(())
+    });
+    stub.define(empty, |_, _| Ok(()));
+    stub.define(body, |a, _| {
+        let mut top = a.create_label();
+        a.set_label(&mut top)?;
+        a.nop()?;
+        a.jmp(top)?;
+        Ok(())
+    });
+    stub.define(last, |_, _| Ok(()));
+
+    let out = stub.assemble(IP).unwrap();
+    assert_eq!(out.addr(empty), out.addr(body));
+    assert!(out.part(empty).is_empty());
+    assert!(out.part(last).is_empty());
+    let body_code = decode(64, out.part(body), out.addr(body));
+    assert_eq!(body_code[1].near_branch_target(), out.addr(body));
+    let entry_code = decode(64, out.part(entry), IP);
+    assert_eq!(entry_code[0].near_branch_target(), out.addr(body));
+}
+
 #[test]
 fn x86_reads_data_at_absolute_addresses() {
     const IP32: u64 = 0x1000_0000;

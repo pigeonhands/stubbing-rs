@@ -88,7 +88,8 @@ pub trait Backend: Arch {
     fn new_assembler() -> Result<Self::Assembler, Error>;
     /// A label that is not yet at any position.
     fn create_label(a: &mut Self::Assembler) -> Self::Label;
-    /// Put `label` at the next thing emitted.
+    /// Put `label` at the current position. Nothing need follow it (a part
+    /// can be empty), and what follows may be labelled too.
     fn set_label(a: &mut Self::Assembler, label: &mut Self::Label) -> Result<(), Error>;
     /// Emit raw bytes.
     fn emit_bytes(a: &mut Self::Assembler, bytes: &[u8]) -> Result<(), Error>;
