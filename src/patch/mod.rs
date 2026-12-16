@@ -243,6 +243,27 @@ mod tests {
         );
     }
 
+    /// Two patchers on one page: the second must not swap the page again,
+    /// or the first one's later writes (e.g. removing a hook) would go to a
+    /// copy that no longer runs.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn alias_patchers_share_swapped_pages() {
+        let arena = SealedArena::new();
+        let target = arena.place(None, &mut |_| Ok(RETURN_1.to_vec())).unwrap();
+        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(target.as_ptr()) };
+        let (first, second) = (AliasPatcher::new(), AliasPatcher::new());
+
+        unsafe { first.write(target, SET_2).unwrap() };
+        assert_eq!(f(), 2);
+        unsafe { second.write(target, &RETURN_1[..SET_2.len()]).unwrap() };
+        assert_eq!(f(), 1);
+        unsafe { first.write(target, SET_2).unwrap() };
+        assert_eq!(f(), 2);
+        unsafe { first.write(target, &RETURN_1[..SET_2.len()]).unwrap() };
+        assert_eq!(f(), 1);
+    }
+
     #[test]
     fn reversible_patch_toggles() {
         let patcher = ProtectPatcher::new();

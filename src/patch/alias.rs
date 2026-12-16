@@ -9,8 +9,16 @@ use crate::os::{self, Host, Linux, Os};
 #[derive(Debug)]
 struct Alias {
     page: usize,
-    rw: NonNull<u8>,
+    /// Address of the writable view.
+    rw: usize,
 }
+
+/// Every page swapped so far, by any `AliasPatcher`.
+///
+/// This is process-wide: swapping a page again would map a new copy over
+/// the old one, leaving whoever wrote through the old view writing to
+/// memory that no longer runs. Holding it also serialises all writes.
+static ALIASES: Mutex<Vec<Alias>> = Mutex::new(Vec::new());
 
 /// Patches through a second, writable view of the target's pages, so their
 /// protection never changes.
@@ -18,6 +26,9 @@ struct Alias {
 /// The first patch to a page swaps it for a memfd-backed copy (same bytes,
 /// same protection) that also has a writable view. Later patches to that
 /// page, including removing the hook, go straight through that view.
+///
+/// All `AliasPatcher`s share one record of swapped pages, so any number of
+/// them (in any crate) can patch the same page.
 ///
 /// Caveats:
 /// - A swapped page is no longer file-backed, so `/proc/self/maps` shows it
@@ -49,20 +60,14 @@ struct Alias {
 /// ```
 #[derive(Debug)]
 pub struct AliasPatcher {
-    aliases: Mutex<Vec<Alias>>,
+    _private: (),
 }
-
-// Aliases are raw memory, only accessed under the mutex.
-unsafe impl Send for AliasPatcher {}
-unsafe impl Sync for AliasPatcher {}
 
 impl AliasPatcher {
     /// Creates a patcher with no aliased pages yet; pages are aliased lazily
     /// on first patch.
     pub const fn new() -> Self {
-        Self {
-            aliases: Mutex::new(Vec::new()),
-        }
+        Self { _private: () }
     }
 }
 
@@ -74,7 +79,7 @@ impl Default for AliasPatcher {
 
 impl PatchWriter for AliasPatcher {
     unsafe fn write(&self, target: NonNull<u8>, bytes: &[u8]) -> Result<()> {
-        let mut aliases = self.aliases.lock().map_err(|_| MemoryError::PoisonedLock)?;
+        let mut aliases = ALIASES.lock().map_err(|_| MemoryError::PoisonedLock)?;
         let page_size = Host::page_size();
         let (start, len) = os::page_range(target.as_ptr() as usize, bytes.len());
 
@@ -87,7 +92,10 @@ impl PatchWriter for AliasPatcher {
             let page_ptr =
                 NonNull::new(page as *mut u8).expect("pages of a valid pointer are not null");
             let rw = unsafe { Linux::alias_pages(page_ptr, page_size)? };
-            aliases.push(Alias { page, rw });
+            aliases.push(Alias {
+                page,
+                rw: rw.as_ptr() as usize,
+            });
         }
 
         let writable = |offset: usize| {
@@ -97,7 +105,7 @@ impl PatchWriter for AliasPatcher {
                 .iter()
                 .find(|alias| alias.page == page)
                 .expect("every page in range was aliased");
-            unsafe { alias.rw.as_ptr().add(addr - page) }
+            (alias.rw + (addr - page)) as *mut u8
         };
 
         unsafe {
