@@ -125,8 +125,9 @@ pub struct DualMapping {
 /// let by_handle = Host::module_symbol(handle, symbol).unwrap();
 /// assert_eq!(by_handle, module.symbol(symbol).unwrap());
 /// ```
+#[cfg_attr(feature = "reflect", derive(facet::Facet))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ModuleHandle(pub NonNull<c_void>);
+pub struct ModuleHandle(#[cfg_attr(feature = "reflect", facet(opaque))] pub NonNull<c_void>);
 
 // Module handles are process-wide identifiers, usable from any thread.
 unsafe impl Send for ModuleHandle {}

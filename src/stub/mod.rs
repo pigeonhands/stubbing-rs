@@ -134,6 +134,7 @@ pub trait Backend: Arch {
 /// # Ok(())
 /// # }
 /// ```
+#[cfg_attr(feature = "reflect", derive(facet::Facet))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Part(usize);
 
@@ -234,6 +235,7 @@ impl<T> AsPart for Slot<T> {
 /// # Ok(())
 /// # }
 /// ```
+#[cfg_attr(feature = "reflect", derive(facet::Facet))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ptr(pub u64);
 
@@ -401,6 +403,7 @@ impl<A: Backend, P: AsPart> Index<P> for Labels<A> {
 /// # Ok(())
 /// # }
 /// ```
+#[cfg_attr(feature = "reflect", derive(facet::Facet))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assembled {
     ip: u64,

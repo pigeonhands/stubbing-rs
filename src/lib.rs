@@ -1,4 +1,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
+// facet's derive brings in an identifier `ʄ`, which (on nightly) makes every
+// variable named `f` a "confusable" warning.
+#![cfg_attr(feature = "reflect", allow(confusable_idents))]
 #![warn(missing_docs)]
 //! Put generated machine code into memory.
 //!
@@ -54,6 +57,9 @@
 //!   their [`stub`] backend, and the [`x86`] module. Builds on any host.
 //! - `x86-format`: the Intel syntax formatter
 //!   (`stubbing::x86::iced::IntelFormatter`), for disassembling x86 code.
+//! - `reflect`: derive `facet::Facet` on the plain data types, for
+//!   reflection-based consumers such as scripting runtimes; start from
+//!   `reflect::roots()`.
 //!
 //! # Limitations
 //!
@@ -284,6 +290,8 @@ pub mod os;
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
 pub mod patch;
+#[cfg(feature = "reflect")]
+pub mod reflect;
 pub mod stub;
 #[cfg(feature = "x86")]
 pub mod x86;

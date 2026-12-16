@@ -14,6 +14,11 @@ default = ["x86"]
 x86 = ["dep:iced-x86"]
 # The Intel syntax formatter, for disassembling x86 code (tests, tools).
 x86-format = ["x86", "iced-x86/intel"]
+# Derive `facet::Facet` on the plain data types (protections, stub parts and
+# assembled code, module handles, instruction sets), so a reflection-based
+# consumer (such as a scripting runtime) can register them; start from
+# `stubbing::reflect::roots()`.
+reflect = ["dep:facet"]
 
 [dependencies]
 iced-x86 = { version = "1.21", default-features = false, optional = true, features = [
@@ -25,6 +30,7 @@ iced-x86 = { version = "1.21", default-features = false, optional = true, featur
     "instr_info",
 ] }
 thiserror = "2.0.18"
+facet = { version = "0.50.0-rc.7", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.182"

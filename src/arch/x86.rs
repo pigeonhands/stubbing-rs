@@ -25,6 +25,7 @@ use super::REL32_REACH;
 /// # Ok(())
 /// # }
 /// ```
+#[cfg_attr(feature = "reflect", derive(facet::Facet))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct X86;
 
@@ -50,6 +51,7 @@ pub struct X86;
 /// # Ok(())
 /// # }
 /// ```
+#[cfg_attr(feature = "reflect", derive(facet::Facet))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct X86_64;
 

@@ -68,6 +68,8 @@ pub use error::{MemoryError, Result};
 /// }
 /// # }
 /// ```
+#[cfg_attr(feature = "reflect", derive(facet::Facet))]
+#[cfg_attr(feature = "reflect", repr(u8))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protection {
     /// No access at all.
