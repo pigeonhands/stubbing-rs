@@ -33,6 +33,18 @@ const PROTECTIONS: [(Protection, u32); 5] = [
 ];
 
 /// Windows: VirtualAlloc / file mappings for memory, LoadLibrary for modules.
+///
+/// [`Host`](super::Host) on Windows.
+///
+/// ```
+/// use stubbing::module::Module;
+/// use stubbing::os::{Host, Os, Windows};
+///
+/// assert_eq!(Windows::page_size(), Host::page_size());
+/// let tick = unsafe { Windows::find_symbol(Some(c"kernel32.dll"), c"GetTickCount").unwrap() };
+/// let kernel32 = Module::loaded("kernel32.dll").unwrap();
+/// assert_eq!(tick, kernel32.symbol(c"GetTickCount").unwrap());
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Windows;
 

@@ -1,9 +1,45 @@
 use thiserror::Error;
 
-/// Result alias for memory operations.
+/// Result alias for memory operations: `Result<T, MemoryError>`.
+///
+/// ```
+/// # #[cfg(any(target_os = "linux", target_os = "windows"))] {
+/// use stubbing::mem::{Protection, Result};
+/// use stubbing::os::{Host, Os};
+///
+/// fn is_executable(ptr: std::ptr::NonNull<u8>) -> Result<bool> {
+///     Ok(matches!(
+///         Host::query_protection(ptr)?,
+///         Protection::ReadExecute | Protection::ReadWriteExecute
+///     ))
+/// }
+/// let page = Host::page_size();
+/// let mem = unsafe { Host::alloc(page, Protection::ReadWrite, None).unwrap() };
+/// assert!(!is_executable(mem).unwrap());
+/// unsafe { Host::free(mem, page) };
+/// # }
+/// ```
 pub type Result<T> = std::result::Result<T, MemoryError>;
 
 /// Something went wrong allocating, mapping, querying, or protecting memory.
+///
+/// Returned by the [`os`](crate::os), [`mem`](crate::mem),
+/// [`module`](crate::module) and [`patch`](crate::patch) layers, and wrapped
+/// in [`Error::Memory`](crate::Error::Memory) by the layers above them.
+///
+/// ```
+/// # #[cfg(any(target_os = "linux", target_os = "windows"))] {
+/// use stubbing::mem::MemoryError;
+/// use stubbing::module::Module;
+///
+/// let err = Module::loaded("not-a-real-module-1234").unwrap_err();
+/// assert!(matches!(err, MemoryError::CantFindModule(ref name) if name == "not-a-real-module-1234"));
+///
+/// // Converts into the crate's error with `?`.
+/// let err: stubbing::Error = err.into();
+/// assert!(matches!(err, stubbing::Error::Memory(MemoryError::CantFindModule(_))));
+/// # }
+/// ```
 #[derive(Debug, Error)]
 pub enum MemoryError {
     /// A mutex guarding arena or alias state was poisoned by a panic.

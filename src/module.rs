@@ -9,7 +9,7 @@
 //! # #[cfg(windows)] let symbol = c"GetCurrentProcessId";
 //! let module = Module::loaded(name).unwrap(); // already loaded: not loaded again
 //! let getpid = module.symbol(symbol).unwrap();
-//! let getpid: extern "C" fn() -> u32 = unsafe { std::mem::transmute(getpid.as_ptr()) };
+//! let getpid: extern "system" fn() -> u32 = unsafe { std::mem::transmute(getpid.as_ptr()) };
 //! assert_eq!(getpid(), std::process::id());
 //! ```
 
@@ -22,6 +22,40 @@ use crate::os::{Host, ModuleHandle, Os};
 /// A loaded module. Dropping it releases the reference it holds, if any:
 /// once a module's last reference is gone it may be unloaded, so pointers
 /// into it must not outlive the `Module` they came from.
+///
+/// [`open`](Module::open) loads a module (or takes another reference to a
+/// loaded one); [`loaded`](Module::loaded) only finds one that already is;
+/// [`leak`](Module::leak) keeps it loaded for good, so its symbols can be
+/// used for the rest of the process.
+///
+/// ```
+/// # fn main() -> Result<(), stubbing::mem::MemoryError> {
+/// use stubbing::module::Module;
+///
+/// # #[cfg(target_os = "linux")]
+/// let math = unsafe { Module::open("libm.so.6")? };
+/// # #[cfg(windows)]
+/// # let math = unsafe { Module::open("msvcrt.dll")? };
+/// let sqrt: extern "C" fn(f64) -> f64 =
+///     unsafe { std::mem::transmute(math.symbol(c"sqrt")?.as_ptr()) };
+/// math.leak(); // `sqrt` stays valid forever
+/// assert_eq!(sqrt(9.0), 3.0);
+///
+/// // A symbol found without keeping a `Module` around.
+/// # #[cfg(target_os = "linux")]
+/// let (module, symbol) = (c"libc.so.6", c"strlen");
+/// # #[cfg(windows)]
+/// # let (module, symbol) = (c"msvcrt.dll", c"strlen");
+/// let strlen = unsafe { Module::find_symbol(Some(module), symbol)? };
+/// let strlen: extern "C" fn(*const std::ffi::c_char) -> usize =
+///     unsafe { std::mem::transmute(strlen.as_ptr()) };
+/// assert_eq!(strlen(c"hello".as_ptr()), 5);
+///
+/// // Missing symbols are an error, not a null pointer.
+/// assert!(Module::current()?.symbol(c"no_such_symbol_1234").is_err());
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct Module {
     handle: ModuleHandle,

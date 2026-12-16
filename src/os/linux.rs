@@ -20,6 +20,19 @@ const PROTECTIONS: [(Protection, i32); 5] = [
 ];
 
 /// Linux: mmap / memfd for memory, dlopen for modules.
+///
+/// [`Host`](super::Host) on Linux. Besides [`Os`], it can swap pages of
+/// code for a copy with a writable view ([`alias_pages`](Linux::alias_pages)).
+///
+/// ```
+/// use stubbing::module::Module;
+/// use stubbing::os::{Host, Linux, Os};
+///
+/// assert_eq!(Linux::page_size(), Host::page_size());
+/// // Searches every globally loaded library.
+/// let puts = unsafe { Linux::find_symbol(None, c"puts").unwrap() };
+/// assert_eq!(puts, Module::loaded("libc.so.6").unwrap().symbol(c"puts").unwrap());
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Linux;
 
@@ -133,6 +146,25 @@ impl Linux {
     ///
     /// The replacement is a single `mmap(MAP_FIXED)`, so the pages are never
     /// missing or non-executable for threads running code on them.
+    ///
+    /// [`AliasPatcher`](crate::patch::AliasPatcher) is built on this.
+    ///
+    /// ```
+    /// use stubbing::mem::Protection;
+    /// use stubbing::os::{Linux, Os};
+    ///
+    /// let page = Linux::page_size();
+    /// unsafe {
+    ///     let code = Linux::alloc(page, Protection::ReadWrite, None).unwrap();
+    ///     code.write(0x90); // nop
+    ///     Linux::protect(code, page, Protection::ReadExecute).unwrap();
+    ///
+    ///     let rw = Linux::alias_pages(code, page).unwrap();
+    ///     rw.write(0xC3); // ret, written without touching the code's protection
+    ///     assert_eq!(code.read(), 0xC3);
+    ///     assert_eq!(Linux::query_protection(code).unwrap(), Protection::ReadExecute);
+    /// }
+    /// ```
     ///
     /// # Safety
     /// `page..page + len` must be whole mapped pages that nothing else writes

@@ -5,12 +5,42 @@ use crate::os::{self, Host, Os};
 
 /// Changes the protection of every page covering a byte range and restores
 /// each page's original protection when dropped.
+///
+/// Pages in the range keep their own original protection, even when they
+/// differ. Here a range straddling a read/execute and a read-only page is
+/// made writable for a scope:
+///
+/// ```
+/// # fn main() -> Result<(), stubbing::mem::MemoryError> {
+/// use stubbing::mem::{ProtectGuard, Protection};
+/// use stubbing::os::{Host, Os};
+///
+/// let page = Host::page_size();
+/// let mem = unsafe { Host::alloc(2 * page, Protection::ReadExecute, None)? };
+/// let second = unsafe { mem.add(page) };
+/// unsafe { Host::protect(second, page, Protection::Read)? };
+///
+/// let straddling = unsafe { mem.add(page - 2) };
+/// {
+///     let _guard = unsafe { ProtectGuard::new(straddling, 4, Protection::ReadWrite)? };
+///     unsafe { straddling.write_bytes(0x90, 4) };
+///     assert_eq!(Host::query_protection(second)?, Protection::ReadWrite);
+/// }
+/// assert_eq!(Host::query_protection(mem)?, Protection::ReadExecute);
+/// assert_eq!(Host::query_protection(second)?, Protection::Read);
+/// unsafe { Host::free(mem, 2 * page) };
+/// # Ok(())
+/// # }
+/// ```
 pub struct ProtectGuard {
     page_size: usize,
     original: Vec<(NonNull<u8>, Protection)>,
 }
 
 impl ProtectGuard {
+    /// Give every page covering `ptr..ptr + len` the protection
+    /// `protection`, remembering each one's current protection.
+    ///
     /// # Safety
     /// Every page covering `ptr..ptr + len` must be mapped, and no code may
     /// rely on those pages keeping their protection until the guard drops.
