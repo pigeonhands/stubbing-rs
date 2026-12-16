@@ -88,3 +88,27 @@ pub enum MemoryError {
     #[error("Address is not usable for this situation")]
     BadAdress(*const std::ffi::c_void),
 }
+
+// SAFETY: `BadAdress` only records an address to report; it is never
+// dereferenced, so the error can move and be shared between threads (and
+// so can the errors that wrap it, such as `stubbing::Error`).
+unsafe impl Send for MemoryError {}
+// SAFETY: as above.
+unsafe impl Sync for MemoryError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_send_sync<T: Send + Sync + 'static>() {}
+
+    #[test]
+    fn errors_cross_threads() {
+        assert_send_sync::<MemoryError>();
+        assert_send_sync::<crate::Error>();
+        let error = std::thread::spawn(|| MemoryError::BadAdress(std::ptr::null()))
+            .join()
+            .unwrap();
+        let _: Box<dyn std::error::Error + Send + Sync> = Box::new(error);
+    }
+}
