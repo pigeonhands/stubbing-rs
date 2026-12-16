@@ -208,7 +208,9 @@ impl Os for Linux {
     }
 
     unsafe fn protect(ptr: NonNull<u8>, len: usize, protection: Protection) -> Result<()> {
-        if unsafe { libc::mprotect(ptr.as_ptr().cast(), len, to_native(protection)) } != 0 {
+        // mprotect needs a page-aligned start; cover every page the range touches.
+        let (start, len) = super::page_range(ptr.as_ptr() as usize, len);
+        if unsafe { libc::mprotect(start as *mut libc::c_void, len, to_native(protection)) } != 0 {
             return Err(MemoryError::CantSetMemoryProtection(ptr.as_ptr() as usize));
         }
         Ok(())

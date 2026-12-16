@@ -322,6 +322,21 @@ mod tests {
     }
 
     #[test]
+    fn protect_covers_the_pages_of_an_unaligned_range() {
+        let page = Host::page_size();
+        unsafe {
+            let mem = Host::alloc(2 * page, Protection::ReadWrite, None).unwrap();
+            // A range starting mid-page and crossing into the next page.
+            let inner = mem.add(page / 2);
+            Host::protect(inner, page, Protection::ReadExecute).unwrap();
+            for at in [mem, mem.add(page)] {
+                assert_eq!(Host::query_protection(at).unwrap(), Protection::ReadExecute);
+            }
+            Host::free(mem, 2 * page);
+        }
+    }
+
+    #[test]
     fn alloc_near() {
         let near = alloc_near as fn() as usize;
         let page = Host::page_size();
