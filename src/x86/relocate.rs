@@ -419,6 +419,9 @@ fn relocate_far_memory_operand<A: X86Family>(
     options: &RelocateOptions,
 ) -> Result<(), RelocateError> {
     let address = instr.ip_rel_memory_address();
+    // The rewrites below rebuild the memory operand and would drop an
+    // `fs:`/`gs:` override; the scratch register path keeps it.
+    let plain = instr.segment_prefix() == Register::None;
 
     match instr.code() {
         // `lea reg, [rip+x]` only computes the address, so load it directly:
@@ -433,7 +436,7 @@ fn relocate_far_memory_operand<A: X86Family>(
         //     mov reg, address
         //     mov reg, [reg]
         // Operand 0 is the destination register.
-        Code::Mov_r64_rm64 => {
+        Code::Mov_r64_rm64 if plain => {
             let reg = instr.op0_register();
             a.add_instruction(Instruction::with2(Code::Mov_r64_imm64, reg, address)?)?;
             let load = MemoryOperand::with_base(reg);
@@ -441,11 +444,15 @@ fn relocate_far_memory_operand<A: X86Family>(
         }
 
         // `jmp [rip+x]`: jump to the pointer stored at address.
-        Code::Jmp_rm64 => emit::jmp_to_pointer_at::<A>(a, address)?,
+        Code::Jmp_rm64 if plain => emit::jmp_to_pointer_at::<A>(a, address)?,
 
         // `call [rip+x]`: call the pointer stored at address. `relocate`
         // always emits more after it, as `call_pointer_at` needs.
-        Code::Call_rm64 => emit::call_pointer_at::<A>(a, address)?,
+        Code::Call_rm64 if plain => emit::call_pointer_at::<A>(a, address)?,
+
+        // With a segment override, neither can borrow a register: control
+        // leaves before it could be restored.
+        Code::Jmp_rm64 | Code::Call_rm64 => return Err(RelocateError::Unsupported(instr.code())),
 
         // Anything else: borrow a register the instruction doesn't use to
         // hold the address.

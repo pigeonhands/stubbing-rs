@@ -142,6 +142,32 @@ mod x86_64 {
     }
 
     #[test]
+    fn far_segment_overrides_are_kept() {
+        let mut mov = Instruction::with2(Code::Mov_r64_rm64, Register::RAX, rip_data()).unwrap();
+        mov.set_segment_prefix(Register::GS);
+        let out = relocate_one(mov, FAR);
+        let load = out.iter().find(|i| i.code() == Code::Mov_r64_rm64).unwrap();
+        assert_eq!(load.segment_prefix(), Register::GS);
+        assert_ne!(load.memory_base(), Register::RAX); // through a scratch register
+
+        // A jump or call can't borrow a register (control leaves before it
+        // could be restored), so they are refused rather than relocated
+        // without their segment.
+        for (code, segment) in [
+            (Code::Jmp_rm64, Register::FS),
+            (Code::Call_rm64, Register::GS),
+        ] {
+            let mut branch = Instruction::with1(code, rip_data()).unwrap();
+            branch.set_segment_prefix(segment);
+            let bytes = assemble(&[branch]);
+            assert!(matches!(
+                relocated::<X86_64>(&bytes, FROM, FAR, 1, &RelocateOptions::new()),
+                Err(RelocateError::Unsupported(refused)) if refused == code
+            ));
+        }
+    }
+
+    #[test]
     fn far_stack_users_are_refused() {
         let code = assemble(&[Instruction::with1(Code::Push_rm64, rip_data()).unwrap()]);
         assert!(matches!(
