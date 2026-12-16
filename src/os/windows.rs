@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::NonNull;
 
-use windows_sys::Win32::Foundation::{FreeLibrary, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleA, GetModuleHandleW, GetProcAddress, LoadLibraryW,
@@ -15,6 +15,7 @@ use windows_sys::Win32::System::Memory::{
     PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
     UnmapViewOfFile, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
 };
+use windows_sys::Win32::System::ProcessStatus::K32EnumProcessModules;
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -100,6 +101,27 @@ fn module_error(name: &OsStr) -> MemoryError {
 
 fn symbol_error(symbol: &CStr) -> MemoryError {
     MemoryError::CantFindSymbol(symbol.to_str().unwrap_or("<invalid-symbol-name>").into())
+}
+
+/// Every module loaded in this process, the main program first.
+fn loaded_modules() -> Vec<HMODULE> {
+    let process = unsafe { GetCurrentProcess() };
+    let mut modules: Vec<HMODULE> = vec![std::ptr::null_mut(); 256];
+    loop {
+        let size = (modules.len() * size_of::<HMODULE>()) as u32;
+        let mut needed = 0u32;
+        let ok = unsafe { K32EnumProcessModules(process, modules.as_mut_ptr(), size, &mut needed) };
+        if ok == 0 {
+            return Vec::new();
+        }
+        let count = needed as usize / size_of::<HMODULE>();
+        if count <= modules.len() {
+            modules.truncate(count);
+            return modules;
+        }
+        // More modules than room (some may have loaded meanwhile): retry.
+        modules.resize(count + 16, std::ptr::null_mut());
+    }
 }
 
 fn proc_address(module: *mut c_void, symbol: &CStr) -> Result<NonNull<c_void>> {
@@ -242,18 +264,20 @@ impl Os for Windows {
     }
 
     unsafe fn find_symbol(module: Option<&CStr>, symbol: &CStr) -> Result<NonNull<c_void>> {
-        let module_handle = match module {
-            Some(module) => {
-                let handle = unsafe { GetModuleHandleA(module.as_ptr().cast()) };
-                if handle.is_null() {
-                    return Err(MemoryError::CantFindModule(
-                        module.to_str().unwrap_or("<invalid-module-name>").into(),
-                    ));
-                }
-                handle
-            }
-            None => std::ptr::null_mut(),
+        let Some(module) = module else {
+            // GetProcAddress(NULL, ..) only searches the main program; look
+            // through every loaded module instead.
+            return loaded_modules()
+                .into_iter()
+                .find_map(|module| proc_address(module, symbol).ok())
+                .ok_or_else(|| symbol_error(symbol));
         };
-        proc_address(module_handle, symbol)
+        let handle = unsafe { GetModuleHandleA(module.as_ptr().cast()) };
+        if handle.is_null() {
+            return Err(MemoryError::CantFindModule(
+                module.to_str().unwrap_or("<invalid-module-name>").into(),
+            ));
+        }
+        proc_address(handle, symbol)
     }
 }

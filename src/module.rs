@@ -177,7 +177,6 @@ mod tests {
         let named = unsafe { Module::find_symbol(Some(module), symbol).unwrap() };
         let loaded = Module::loaded(module.to_str().unwrap()).unwrap();
         assert_eq!(named, loaded.symbol(symbol).unwrap());
-        #[cfg(target_os = "linux")]
         assert_eq!(named, unsafe { Module::find_symbol(None, symbol).unwrap() });
     }
 }
