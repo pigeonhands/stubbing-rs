@@ -8,11 +8,10 @@ use crate::os::{Host, Os};
 /// their original protection. The pages stay executable throughout, so other
 /// code on them keeps running.
 ///
-/// Works wherever pages can be made writable and executable at once; the
-/// default on Windows. That excludes the executable view of a
-/// [`DualMappedArena`](crate::arena::DualMappedArena) on Windows, which is
-/// mapped without write access: rewrite code placed in an arena with
-/// [`CodeArena::write_at`](crate::arena::CodeArena::write_at) instead.
+/// Works wherever pages can be made writable and executable at once,
+/// including code placed in a
+/// [`DualMappedArena`](crate::arena::DualMappedArena); the default on
+/// Windows.
 ///
 /// ```
 /// use std::hint::black_box;

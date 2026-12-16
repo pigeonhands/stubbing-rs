@@ -10,10 +10,10 @@ use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleA, GetModuleHandleW, GetProcAddress, LoadLibraryW,
 };
 use windows_sys::Win32::System::Memory::{
-    CreateFileMappingW, FILE_MAP, FILE_MAP_EXECUTE, FILE_MAP_READ, FILE_MAP_WRITE, MEM_COMMIT,
-    MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS,
-    MapViewOfFileEx, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, PAGE_READONLY,
-    PAGE_READWRITE, UnmapViewOfFile, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
+    CreateFileMappingW, FILE_MAP, FILE_MAP_EXECUTE, FILE_MAP_WRITE, MEM_COMMIT, MEM_RELEASE,
+    MEM_RESERVE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFileEx,
+    PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
+    UnmapViewOfFile, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
 };
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -179,17 +179,27 @@ impl Os for Windows {
         let rw = unsafe { map_view(&mapping, FILE_MAP_WRITE, len, std::ptr::null()) };
         let rw = NonNull::new(rw.cast::<u8>()).ok_or(MemoryError::CantMapMemory)?;
 
+        // The executable view is mapped with write access too, then protected
+        // down to read/execute: code never runs from a writable page, but a
+        // `ProtectPatcher` may still raise it while patching. (A view mapped
+        // without write access can never be made writable.)
         let rx = map_near(near, |addr| unsafe {
-            map_view(&mapping, FILE_MAP_READ | FILE_MAP_EXECUTE, len, addr)
+            map_view(&mapping, FILE_MAP_WRITE | FILE_MAP_EXECUTE, len, addr)
         });
+        let unmap = |view: NonNull<u8>| unsafe {
+            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
+                Value: view.as_ptr().cast(),
+            })
+        };
         let Some(rx) = rx else {
-            unsafe {
-                UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
-                    Value: rw.as_ptr().cast(),
-                })
-            };
+            unmap(rw);
             return Err(MemoryError::CantMapMemory);
         };
+        if let Err(error) = unsafe { Self::protect(rx, len, Protection::ReadExecute) } {
+            unmap(rx);
+            unmap(rw);
+            return Err(error);
+        }
 
         // The views keep the memory alive after `mapping` is closed.
         Ok(DualMapping { rw, rx, len })

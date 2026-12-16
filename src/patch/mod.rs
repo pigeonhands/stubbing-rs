@@ -178,7 +178,7 @@ unsafe fn store_u16(ptr: *mut u8, value: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arena::{CodeArena, SealedArena};
+    use crate::arena::{CodeArena, DualMappedArena, SealedArena};
     use crate::mem::Protection;
     #[cfg(target_os = "linux")]
     use crate::os;
@@ -189,12 +189,10 @@ mod tests {
     // mov eax, 2
     const SET_2: &[u8] = &[0xB8, 0x02, 0x00, 0x00, 0x00];
 
-    /// Patch a function that returns 1 to return 2, then patch it back.
-    /// Returns the patched function's address.
-    fn patch_and_restore(patcher: &dyn PatchWriter) -> NonNull<u8> {
-        let target = SealedArena::new()
-            .place(None, &mut |_| Ok(RETURN_1.to_vec()))
-            .unwrap();
+    /// Patch a function in `arena` that returns 1 to return 2, then patch
+    /// it back. Returns the patched function's address.
+    fn patch_and_restore(patcher: &dyn PatchWriter, arena: &dyn CodeArena) -> NonNull<u8> {
+        let target = arena.place(None, &mut |_| Ok(RETURN_1.to_vec())).unwrap();
         let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(target.as_ptr()) };
         assert_eq!(f(), 1);
 
@@ -212,13 +210,26 @@ mod tests {
 
     #[test]
     fn protect_patcher() {
-        patch_and_restore(&ProtectPatcher::new());
+        patch_and_restore(&ProtectPatcher::new(), &SealedArena::new());
+    }
+
+    /// Code in a dual-mapped arena runs from a view that is never writable
+    /// while it runs, but must still be patchable (Windows maps that view
+    /// with write access, then protects it down to read/execute).
+    #[test]
+    fn protect_patcher_on_dual_mapped_code() {
+        patch_and_restore(&ProtectPatcher::new(), &DualMappedArena::new());
+    }
+
+    #[test]
+    fn default_patcher_on_dual_mapped_code() {
+        patch_and_restore(&DefaultPatcher::new(), &DualMappedArena::new());
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn alias_patcher_replaces_page_with_memfd() {
-        let target = patch_and_restore(&AliasPatcher::new()).as_ptr() as usize;
+        let target = patch_and_restore(&AliasPatcher::new(), &SealedArena::new()).as_ptr() as usize;
 
         let page = os::align_down(target, Host::page_size());
         let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
