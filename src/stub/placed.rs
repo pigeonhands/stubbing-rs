@@ -8,6 +8,50 @@ use crate::error::{Error, Result};
 
 /// A stub placed in a [`CodeArena`]. Arenas never free their code, so its
 /// parts stay valid for as long as the arena is borrowed.
+///
+/// Returned by [`Stub::place`](super::Stub::place). Call its code parts
+/// through [`entry_fn`](Placed::entry_fn) / [`fn_at`](Placed::fn_at), and
+/// change its data slots while it is live with [`write`](Placed::write).
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::HostArch;
+/// use stubbing::arena::DefaultArena;
+/// use stubbing::stub::{Placed, Stub};
+/// use stubbing::x86::asm::*;
+///
+/// static ARENA: DefaultArena = DefaultArena::new();
+///
+/// let mut stub = Stub::<HostArch>::new();
+/// let get = stub.code_part();
+/// let double = stub.code_part();
+/// let value = stub.data(1_u32);
+/// stub.define(get, move |a, l| {
+///     a.mov(eax, dword_ptr(l.mem(value)))?;
+///     a.ret()?;
+///     Ok(())
+/// });
+/// stub.define(double, move |a, l| {
+///     a.mov(eax, dword_ptr(l.mem(value)))?;
+///     a.add(eax, eax)?;
+///     a.ret()?;
+///     Ok(())
+/// });
+///
+/// let placed: Placed = stub.place(&ARENA)?;
+/// let get_fn: extern "C" fn() -> u32 = unsafe { placed.entry_fn() };
+/// let double_fn: extern "C" fn() -> u32 = unsafe { placed.fn_at(double) };
+/// assert_eq!((get_fn(), double_fn()), (1, 2));
+/// assert_eq!(placed.bytes(value), 1_u32.to_le_bytes());
+///
+/// // Arena code isn't writable: data slots are written through the arena.
+/// unsafe { placed.write(value, 5)? };
+/// assert_eq!((get_fn(), double_fn()), (5, 10));
+/// assert_eq!(placed.addr(get), placed.as_ptr().as_ptr() as usize);
+/// assert_eq!(placed.addr(double) - placed.addr(get), placed.assembled().offset(double));
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct Placed<'a> {
     arena: &'a dyn CodeArena,
@@ -97,6 +141,30 @@ impl<'f, E: From<Error>> super::Stub<'f, crate::arch::HostArch, E> {
     /// Assemble the stub into `arena`, near the address given to
     /// [`near`](super::Stub::near) if possible, re-assembling it whenever the
     /// arena offers a different address.
+    ///
+    /// Only for the host's instruction set, as the code runs in this
+    /// process; use [`assemble`](super::Stub::assemble) for any other.
+    ///
+    /// ```
+    /// # fn main() -> stubbing::Result<()> {
+    /// use stubbing::arch::HostArch;
+    /// use stubbing::arena::SealedArena;
+    /// use stubbing::stub::Stub;
+    /// use stubbing::x86::asm::*;
+    ///
+    /// let arena = SealedArena::new();
+    /// let placed = Stub::<HostArch>::new()
+    ///     .code(|a, _| {
+    ///         a.mov(eax, 42)?;
+    ///         a.ret()?;
+    ///         Ok(())
+    ///     })
+    ///     .place(&arena)?;
+    /// let f: extern "C" fn() -> u32 = unsafe { placed.entry_fn() };
+    /// assert_eq!(f(), 42);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn place<'a>(&self, arena: &'a dyn CodeArena) -> std::result::Result<Placed<'a>, E> {
         use crate::arch::Arch;
 

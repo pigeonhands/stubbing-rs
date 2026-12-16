@@ -49,6 +49,35 @@ pub use placed::Placed;
 const MAX_PASSES: usize = 8;
 
 /// An instruction set's assembler, as [`Stub`] drives it.
+///
+/// [`X86`](crate::arch::X86) and [`X86_64`](crate::arch::X86_64) implement
+/// it with the iced-x86 `CodeAssembler`. Code generic over the backend can
+/// build stubs for any instruction set, such as a table of pointers:
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::{X86, X86_64};
+/// use stubbing::stub::{Backend, Ptr, Stub};
+///
+/// fn pointer_table<A: Backend>(entries: &[u64], at: u64) -> stubbing::Result<Vec<u8>> {
+///     let mut stub = Stub::<A>::new();
+///     for &entry in entries {
+///         stub.data(Ptr(entry));
+///     }
+///     Ok(stub.assemble(at)?.into_bytes())
+/// }
+///
+/// assert_eq!(pointer_table::<X86>(&[1, 2], 0x1000)?, [1, 0, 0, 0, 2, 0, 0, 0]);
+/// assert_eq!(pointer_table::<X86_64>(&[1, 2], 0x1000)?.len(), 16);
+///
+/// // The backend can also be driven by hand.
+/// let mut a = X86_64::new_assembler()?;
+/// X86_64::emit_bytes(&mut a, &[0xC3])?;
+/// let (code, _labels) = X86_64::assemble(&mut a, 0x1000, &[])?;
+/// assert_eq!(code, [0xC3]);
+/// # Ok(())
+/// # }
+/// ```
 pub trait Backend: Arch {
     /// The assembler part closures are given.
     type Assembler;
@@ -73,10 +102,66 @@ pub trait Backend: Arch {
 }
 
 /// A part of a stub: code or a data slot.
+///
+/// Returned by [`Stub::code_part`]; reserve parts before defining them, so
+/// each can refer to the others through [`Labels`]. Use one to look up where
+/// the part ended up in the [`Assembled`] (or [`Placed`]) stub.
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::X86_64;
+/// use stubbing::stub::{Part, Stub};
+/// use stubbing::x86::asm::*;
+///
+/// let mut stub = Stub::<X86_64>::new();
+/// let entry: Part = stub.code_part();
+/// let helper: Part = stub.code_part();
+/// stub.define(entry, move |a, l| {
+///     a.call(l[helper])?; // refers to a part defined later
+///     a.ret()?;
+///     Ok(())
+/// });
+/// stub.define(helper, |a, _| {
+///     a.mov(eax, 1)?;
+///     a.ret()?;
+///     Ok(())
+/// });
+///
+/// let out = stub.assemble(0x1000)?;
+/// assert_eq!(out.offset(entry), 0);
+/// assert_eq!(out.addr(helper), 0x1006); // call rel32 (5) + ret (1)
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Part(usize);
 
 /// A data slot holding a `T`. Usable anywhere a [`Part`] is.
+///
+/// Returned by [`Stub::data`] and [`Stub::pointer_to`]. The type keeps
+/// later writes ([`Placed::write`]) the same width as the slot.
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::X86_64;
+/// use stubbing::stub::{Slot, Stub};
+/// use stubbing::x86::asm::*;
+///
+/// let mut stub = Stub::<X86_64>::new();
+/// let entry = stub.code_part();
+/// let calls: Slot<u64> = stub.data(0_u64);
+/// stub.define(entry, move |a, l| {
+///     a.inc(qword_ptr(l.mem(calls)))?; // count calls in the slot
+///     a.ret()?;
+///     Ok(())
+/// });
+/// assert_eq!(stub.data_len(calls), 8);
+///
+/// let out = stub.assemble(0x1000)?;
+/// assert_eq!(out.part(calls), [0; 8]);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct Slot<T>(Part, PhantomData<fn() -> T>);
 
@@ -88,6 +173,29 @@ impl<T> Clone for Slot<T> {
 impl<T> Copy for Slot<T> {}
 
 /// Anything that names a part: a [`Part`] or a [`Slot`].
+///
+/// Take `impl AsPart` to accept either:
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::X86_64;
+/// use stubbing::stub::{AsPart, Assembled, Stub};
+///
+/// fn describe(out: &Assembled, part: impl AsPart) -> String {
+///     format!("{:#x}: {} bytes", out.addr(part.part()), out.part(part).len())
+/// }
+///
+/// let mut stub = Stub::<X86_64>::new();
+/// let code = stub.code_part();
+/// stub.define(code, |a, _| Ok(a.ret()?));
+/// let slot = stub.data(7_u32);
+///
+/// let out = stub.assemble(0x1000)?;
+/// assert_eq!(describe(&out, code), "0x1000: 1 bytes");
+/// assert_eq!(describe(&out, slot), "0x1001: 4 bytes");
+/// # Ok(())
+/// # }
+/// ```
 pub trait AsPart {
     /// The part named.
     fn part(&self) -> Part;
@@ -106,10 +214,54 @@ impl<T> AsPart for Slot<T> {
 }
 
 /// A pointer-sized value: 4 bytes on 32-bit instruction sets, 8 on 64-bit.
+///
+/// Use it for slots holding addresses, so the same code builds stubs for
+/// either width.
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::{X86, X86_64};
+/// use stubbing::stub::{Ptr, Stub};
+///
+/// let mut stub = Stub::<X86>::new();
+/// let slot = stub.data(Ptr(0x1234_5678));
+/// assert_eq!(stub.assemble(0)?.part(slot), [0x78, 0x56, 0x34, 0x12]);
+///
+/// let mut stub = Stub::<X86_64>::new();
+/// let slot = stub.data(Ptr(0x1234_5678));
+/// assert_eq!(stub.assemble(0)?.part(slot).len(), 8);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ptr(pub u64);
 
 /// A value a data slot can hold.
+///
+/// Implemented for the fixed-width integers and [`Ptr`]. Implement it to
+/// put your own values in slots:
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::X86_64;
+/// use stubbing::stub::{SlotValue, Stub};
+///
+/// /// A pair of 16-bit values, packed into 4 bytes.
+/// #[derive(Clone, Copy)]
+/// struct Pair(u16, u16);
+///
+/// impl SlotValue for Pair {
+///     fn to_bytes(self, _pointer_size: usize) -> stubbing::Result<Vec<u8>> {
+///         Ok([self.0.to_le_bytes(), self.1.to_le_bytes()].concat())
+///     }
+/// }
+///
+/// let mut stub = Stub::<X86_64>::new();
+/// let pair = stub.data(Pair(1, 2));
+/// assert_eq!(stub.assemble(0)?.part(pair), [1, 0, 2, 0]);
+/// # Ok(())
+/// # }
+/// ```
 pub trait SlotValue: Copy {
     /// The value as little-endian bytes, for an instruction set whose
     /// pointers are `pointer_size` bytes.
@@ -159,6 +311,32 @@ enum Item<'f, A: Backend, E> {
 /// Index it with a part for its label (`l[part]`, for branches), use
 /// [`mem`](Labels::mem) for a memory operand reading a data slot, or
 /// [`addr`](Labels::addr) for a part's absolute address.
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::X86;
+/// use stubbing::stub::Stub;
+/// use stubbing::x86::asm::*;
+///
+/// let mut stub = Stub::<X86>::new();
+/// let entry = stub.code_part();
+/// let done = stub.code_part();
+/// let value = stub.data(5_u32);
+/// stub.define(entry, move |a, l| {
+///     a.mov(eax, dword_ptr(l.mem(value)))?; // memory operand for a slot
+///     a.test(eax, eax)?;
+///     a.jz(l[done])?; // label of a part, for branches
+///     a.mov(ecx, l.addr(value) as u32)?; // absolute address of a part
+///     Ok(())
+/// });
+/// stub.define(done, |a, _| Ok(a.ret()?));
+///
+/// let out = stub.assemble(0x40_0000)?;
+/// let addr = (out.addr(value) as u32).to_le_bytes();
+/// assert!(out.part(entry).ends_with(&addr)); // the `mov ecx` immediate
+/// # Ok(())
+/// # }
+/// ```
 pub struct Labels<A: Backend> {
     labels: Vec<A::Label>,
     addrs: Vec<u64>,
@@ -192,6 +370,36 @@ impl<A: Backend, P: AsPart> Index<P> for Labels<A> {
 }
 
 /// A stub assembled at an address: its bytes and where each part is.
+///
+/// Returned by [`Stub::assemble`]. Copy the bytes anywhere (another
+/// process, a file) to run at [`ip`](Assembled::ip).
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::X86_64;
+/// use stubbing::stub::Stub;
+/// use stubbing::x86::asm::*;
+///
+/// let mut stub = Stub::<X86_64>::new();
+/// let entry = stub.code_part();
+/// let answer = stub.data(42_u32);
+/// stub.define(entry, move |a, l| {
+///     a.mov(eax, dword_ptr(l.mem(answer)))?;
+///     a.ret()?;
+///     Ok(())
+/// });
+///
+/// let out = stub.assemble(0x7000_0000)?;
+/// assert_eq!(out.ip(), 0x7000_0000);
+/// assert_eq!(out.offset(answer), 7); // mov eax, [rip+1] (6) + ret (1)
+/// assert_eq!(out.addr(answer), 0x7000_0007);
+/// assert_eq!(out.part(answer), 42_u32.to_le_bytes());
+/// assert_eq!(out.bytes().len(), 11);
+/// let bytes: Vec<u8> = out.into_bytes();
+/// # let _ = bytes;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assembled {
     ip: u64,
@@ -247,6 +455,37 @@ impl Assembled {
 /// `E` is the error part closures return; it must be able to hold this
 /// crate's [`Error`], and is what [`assemble`](Stub::assemble) and
 /// [`place`](Stub::place) return.
+///
+/// ```
+/// use stubbing::arch::X86_64;
+/// use stubbing::stub::Stub;
+/// use stubbing::x86::asm::*;
+///
+/// #[derive(Debug)]
+/// enum MyError {
+///     NoTarget,
+///     Stubbing(stubbing::Error),
+/// }
+/// impl From<stubbing::Error> for MyError {
+///     fn from(err: stubbing::Error) -> Self {
+///         MyError::Stubbing(err)
+///     }
+/// }
+/// impl From<IcedError> for MyError {
+///     fn from(err: IcedError) -> Self {
+///         MyError::Stubbing(err.into())
+///     }
+/// }
+///
+/// let target: Option<u64> = None;
+/// let stub = Stub::<X86_64, MyError>::new()
+///     .near(0x7000_0000) // place within rel32 reach of this, if possible
+///     .code(move |a, _| {
+///         a.jmp(target.ok_or(MyError::NoTarget)?)?;
+///         Ok(())
+///     });
+/// assert!(matches!(stub.assemble(0x7000_0000), Err(MyError::NoTarget)));
+/// ```
 pub struct Stub<'f, A: Backend, E = Error> {
     items: Vec<Item<'f, A, E>>,
     near: Option<u64>,
