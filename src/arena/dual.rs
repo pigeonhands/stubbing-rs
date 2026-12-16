@@ -20,6 +20,11 @@ impl Chunk {
         self.map.rx.as_ptr() as usize + self.used
     }
 
+    /// Bytes left after the cursor.
+    fn free(&self) -> usize {
+        self.map.len - self.used
+    }
+
     /// Copy `code` to the cursor, returning its executable address, or
     /// `None` if it doesn't fit.
     fn push(&mut self, code: &[u8]) -> Option<NonNull<u8>> {
@@ -91,18 +96,33 @@ impl CodeArena for DualMappedArena {
     fn place(&self, near: Option<usize>, assemble: &mut Assemble) -> Result<NonNull<u8>> {
         let mut chunks = self.chunks.lock().map_err(|_| MemoryError::PoisonedLock)?;
 
-        let in_range =
-            |chunk: &Chunk| near.is_none_or(|near| os::in_near_range(near, chunk.cursor()));
-        let mut chunk = chunks.iter().position(in_range);
-        let mut needed = 0;
+        let usable = |chunk: &Chunk, needed: usize| {
+            chunk.free() >= needed
+                && near.is_none_or(|near| os::in_near_range(near, chunk.cursor()))
+        };
+
+        // Try the usable chunks newest first (older ones are usually full),
+        // only mapping a new chunk once none of them can take the code.
+        // Candidates are `chunks[..untried]`.
+        let mut untried = chunks.len();
+        let mut needed = 1;
 
         loop {
-            let index = match chunk {
-                Some(index) => index,
+            let index = match chunks[..untried]
+                .iter()
+                .rposition(|chunk| usable(chunk, needed))
+            {
+                Some(index) => {
+                    untried = index;
+                    index
+                }
                 None => {
                     let size = os::align_up(needed.max(CHUNK_SIZE), CHUNK_SIZE);
                     let map = unsafe { Host::dual_map(size, near)? };
                     chunks.push(Chunk { map, used: 0 });
+                    // Should the code grow at its new address, the next
+                    // attempt maps another, bigger chunk.
+                    untried = 0;
                     chunks.len() - 1
                 }
             };
@@ -112,9 +132,8 @@ impl CodeArena for DualMappedArena {
                 return Ok(placed);
             }
 
-            // Too big for this chunk; try again in a new one that is big enough.
+            // Too big for this chunk; try one with enough room.
             needed = code.len();
-            chunk = None;
         }
     }
 
@@ -135,5 +154,53 @@ impl CodeArena for DualMappedArena {
             }
         }
         Err(MemoryError::BadAdress(at as *const _).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk_count(arena: &DualMappedArena) -> usize {
+        arena.chunks.lock().unwrap().len()
+    }
+
+    #[test]
+    fn small_code_still_fits_a_chunk_after_a_large_one_did_not() {
+        let arena = DualMappedArena::new();
+        // Leave only a few bytes in the first chunk.
+        arena
+            .place(None, &mut |_| Ok(vec![0xCC; CHUNK_SIZE - 4]))
+            .unwrap();
+        // Doesn't fit the first chunk, so a second one is mapped...
+        arena.place(None, &mut |_| Ok(vec![0xCC; 16])).unwrap();
+        assert_eq!(chunk_count(&arena), 2);
+        // ...and later code goes there rather than into a new chunk each time.
+        for _ in 0..100 {
+            arena.place(None, &mut |_| Ok(vec![0xCC; 16])).unwrap();
+        }
+        assert_eq!(chunk_count(&arena), 2);
+        // Code small enough for the old chunk's tail still finds the newest
+        // chunk first, keeping older chunks' leftovers for later.
+        let tail = arena.place(None, &mut |_| Ok(vec![0xC3; 4])).unwrap();
+        let chunks = arena.chunks.lock().unwrap();
+        assert_eq!(tail.as_ptr() as usize + 4, chunks[1].cursor());
+    }
+
+    #[test]
+    fn an_older_chunk_with_room_is_used_before_mapping_a_new_one() {
+        let arena = DualMappedArena::new();
+        arena
+            .place(None, &mut |_| Ok(vec![0xCC; CHUNK_SIZE - 64]))
+            .unwrap();
+        // Too big for the first chunk's 64 bytes: goes to a second chunk.
+        arena
+            .place(None, &mut |_| Ok(vec![0xCC; CHUNK_SIZE - 8]))
+            .unwrap();
+        // Too big for the second chunk's 8 bytes, fits the first chunk.
+        let placed = arena.place(None, &mut |_| Ok(vec![0xC3; 32])).unwrap();
+        assert_eq!(chunk_count(&arena), 2);
+        let chunks = arena.chunks.lock().unwrap();
+        assert_eq!(placed.as_ptr() as usize + 32, chunks[0].cursor());
     }
 }
