@@ -1,4 +1,5 @@
 use std::ptr::NonNull;
+use std::sync::Mutex;
 
 use super::{PatchWriter, staged_write};
 use crate::mem::{ProtectGuard, Protection, Result};
@@ -7,6 +8,10 @@ use crate::os::{Host, Os};
 /// Makes the target's pages read/write/execute while patching, then restores
 /// their original protection. The pages stay executable throughout, so other
 /// code on them keeps running.
+///
+/// Every `ProtectPatcher` write is serialised by one process-wide lock, so
+/// threads patching code on the same page can't restore its protection
+/// under each other.
 ///
 /// Works wherever pages can be made writable and executable at once,
 /// including code placed in a
@@ -53,8 +58,18 @@ impl Default for ProtectPatcher {
     }
 }
 
+/// Held while a page's protection is raised: two writers to one page would
+/// otherwise save each other's raised protection as "original", restoring
+/// it to read/write/execute for good, or drop it back to read/execute while
+/// the other is still writing.
+static WRITING: Mutex<()> = Mutex::new(());
+
 impl PatchWriter for ProtectPatcher {
     unsafe fn write(&self, target: NonNull<u8>, bytes: &[u8]) -> Result<()> {
+        // The lock guards no data, so a poisoned lock is still usable.
+        let _writing = WRITING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard =
             unsafe { ProtectGuard::new(target, bytes.len(), Protection::ReadWriteExecute)? };
         unsafe {

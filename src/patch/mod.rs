@@ -264,6 +264,43 @@ mod tests {
         assert_eq!(f(), 1);
     }
 
+    /// Threads patching neighbouring functions on one page must not restore
+    /// the page's protection under each other.
+    #[test]
+    fn protect_patcher_threads_on_one_page() {
+        const THREADS: usize = 8;
+        // THREADS copies of `RETURN_1`, 8 bytes apart, all on one page.
+        let code: Vec<u8> = (0..THREADS)
+            .flat_map(|_| RETURN_1.iter().copied().chain([0xCC, 0xCC]))
+            .collect();
+        let base = SealedArena::new()
+            .place(None, &mut |_| Ok(code.clone()))
+            .unwrap()
+            .as_ptr() as usize;
+        let page = crate::os::align_down(base, Host::page_size());
+        if crate::os::align_down(base + code.len() - 1, Host::page_size()) != page {
+            return; // straddles a page; nothing to test
+        }
+        let before = Host::query_protection(NonNull::new(base as *mut u8).unwrap()).unwrap();
+
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                scope.spawn(move || {
+                    let target = NonNull::new((base + thread * 8) as *mut u8).unwrap();
+                    let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(target.as_ptr()) };
+                    for _ in 0..200 {
+                        unsafe { ProtectPatcher.write(target, SET_2).unwrap() };
+                        assert_eq!(f(), 2);
+                        unsafe { ProtectPatcher.write(target, &RETURN_1[..5]).unwrap() };
+                        assert_eq!(f(), 1);
+                    }
+                });
+            }
+        });
+        let after = Host::query_protection(NonNull::new(base as *mut u8).unwrap()).unwrap();
+        assert_eq!(after, before);
+    }
+
     #[test]
     fn reversible_patch_toggles() {
         let patcher = ProtectPatcher::new();
