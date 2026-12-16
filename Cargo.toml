@@ -1,6 +1,6 @@
 [package]
 name = "stubbing"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 description = "Place generated machine code into memory: executable arenas, live code patching, module lookup and a multi-part stub assembler"
