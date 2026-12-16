@@ -34,15 +34,66 @@ pub use alias::AliasPatcher;
 pub use protect::ProtectPatcher;
 pub use reversible::Patch;
 
-/// The patch writer used by hooks that don't pick one explicitly.
+/// The patch writer used by hooks that don't pick one explicitly:
+/// [`AliasPatcher`] on Linux, [`ProtectPatcher`] elsewhere.
+///
+/// ```
+/// use stubbing::arena::{CodeArena, SealedArena};
+/// use stubbing::patch::{DefaultPatcher, PatchWriter};
+///
+/// static PATCHER: DefaultPatcher = DefaultPatcher::new();
+///
+/// // xor eax, eax; ret
+/// let f = SealedArena::new().place(None, &mut |_| Ok(vec![0x31, 0xC0, 0xC3])).unwrap();
+/// let call: extern "C" fn() -> u8 = unsafe { std::mem::transmute(f.as_ptr()) };
+/// assert_eq!(call(), 0);
+/// unsafe { PATCHER.write(f, &[0xB0, 9]).unwrap() }; // mov al, 9
+/// assert_eq!(call(), 9);
+/// ```
 #[cfg(target_os = "linux")]
 pub type DefaultPatcher = AliasPatcher;
-/// The patch writer used by hooks that don't pick one explicitly.
+/// The patch writer used by hooks that don't pick one explicitly:
+/// [`AliasPatcher`] on Linux, [`ProtectPatcher`] elsewhere.
+///
+/// ```
+/// use stubbing::arena::{CodeArena, SealedArena};
+/// use stubbing::patch::{DefaultPatcher, PatchWriter};
+///
+/// static PATCHER: DefaultPatcher = DefaultPatcher::new();
+///
+/// // xor eax, eax; ret
+/// let f = SealedArena::new().place(None, &mut |_| Ok(vec![0x31, 0xC0, 0xC3])).unwrap();
+/// let call: extern "C" fn() -> u8 = unsafe { std::mem::transmute(f.as_ptr()) };
+/// assert_eq!(call(), 0);
+/// unsafe { PATCHER.write(f, &[0xB0, 9]).unwrap() }; // mov al, 9
+/// assert_eq!(call(), 9);
+/// ```
 #[cfg(not(target_os = "linux"))]
 pub type DefaultPatcher = ProtectPatcher;
 
 /// Overwrites live code in a hooked function without ever making its pages
 /// non-executable.
+///
+/// Take `&dyn PatchWriter` to let callers choose how code is patched:
+///
+/// ```
+/// use std::ptr::NonNull;
+///
+/// use stubbing::arena::{CodeArena, SealedArena};
+/// use stubbing::patch::{PatchWriter, ProtectPatcher};
+///
+/// /// Make the function at `f` return immediately.
+/// unsafe fn disable(patcher: &dyn PatchWriter, f: NonNull<u8>) -> stubbing::mem::Result<()> {
+///     unsafe { patcher.write(f, &[0xC3]) } // ret
+/// }
+///
+/// // mov eax, 1; ret
+/// let f = SealedArena::new().place(None, &mut |_| Ok(vec![0xB8, 1, 0, 0, 0, 0xC3])).unwrap();
+/// let call: extern "C" fn() -> u32 = unsafe { std::mem::transmute(f.as_ptr()) };
+/// unsafe { disable(&ProtectPatcher::new(), f).unwrap() };
+/// let _ = call(); // returns at once, eax unset
+/// assert_eq!(unsafe { f.as_ptr().read() }, 0xC3);
+/// ```
 pub trait PatchWriter: Debug + Send + Sync {
     /// Write `bytes` over the live code at `target`.
     ///
@@ -71,6 +122,22 @@ const CACHE_LINE: usize = 64;
 ///
 /// A thread already running the overwritten instructions can still see them
 /// half written; avoiding that needs every other thread suspended.
+///
+/// Patch writers are built on it; a custom one can be too, for example to
+/// write through a view of the code it mapped itself. Here into a plain
+/// buffer:
+///
+/// ```
+/// use std::ptr::NonNull;
+///
+/// use stubbing::patch::staged_write;
+///
+/// let mut code = [0x90_u8; 8]; // nops
+/// let target = NonNull::new(code.as_mut_ptr()).unwrap();
+/// // jmp rel32 +0, written in place: the view is the target itself.
+/// unsafe { staged_write(target, &[0xE9, 0, 0, 0, 0], |offset| target.as_ptr().add(offset)) };
+/// assert_eq!(code, [0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90]);
+/// ```
 ///
 /// # Safety
 /// `writable(offset)` must be a writable address whose byte is the byte at

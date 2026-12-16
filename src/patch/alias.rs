@@ -23,6 +23,30 @@ struct Alias {
 /// - A swapped page is no longer file-backed, so `/proc/self/maps` shows it
 ///   as `memfd:stubbing` and debuggers/profilers may not symbolize it.
 /// - Nothing else may write to the page while it is being swapped.
+///
+/// ```
+/// use std::hint::black_box;
+/// use std::ptr::NonNull;
+///
+/// use stubbing::patch::{AliasPatcher, PatchWriter};
+///
+/// #[inline(never)]
+/// extern "C" fn answer() -> u32 {
+///     black_box(1)
+/// }
+///
+/// static PATCHER: AliasPatcher = AliasPatcher::new();
+///
+/// let target = NonNull::new(answer as *mut u8).unwrap();
+/// let original = unsafe { std::slice::from_raw_parts(target.as_ptr(), 6) }.to_vec();
+/// unsafe { PATCHER.write(target, &[0xB8, 7, 0, 0, 0, 0xC3]).unwrap() }; // mov eax, 7; ret
+/// let call = black_box(answer as extern "C" fn() -> u32);
+/// assert_eq!(call(), 7);
+///
+/// // The page now shows up as `memfd:stubbing`; writing again reuses it.
+/// unsafe { PATCHER.write(target, &original).unwrap() };
+/// assert_eq!(call(), 1);
+/// ```
 #[derive(Debug)]
 pub struct AliasPatcher {
     aliases: Mutex<Vec<Alias>>,
