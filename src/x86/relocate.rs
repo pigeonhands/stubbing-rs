@@ -17,7 +17,9 @@
 //! // Relocate at least 5 bytes (room for a jmp rel32) to 0x2000.
 //! let copied = relocate::<X86_64>(&mut a, &code, 0x1000, 0x2000, 5, &RelocateOptions::new()).unwrap();
 //! assert_eq!(copied, 8); // whole instructions: 5 bytes ends inside the `sub`
-//! let relocated = a.assemble(0x2000).unwrap(); // ...followed by `jmp 0x1008`
+//! let relocated = a.assemble(0x2000).unwrap();
+//! assert_eq!(relocated[..8], code[..8]); // position independent: copied as is
+//! assert_eq!(relocated[8], 0xE9); // jmp 0x1008, back to the `int3`
 //! ```
 
 use std::fmt;
@@ -32,6 +34,29 @@ use thiserror::Error;
 use super::{X86Family, emit};
 
 /// Why code couldn't be relocated.
+///
+/// Converts into the crate's [`Error`](crate::Error) with `?`.
+///
+/// ```
+/// use stubbing::arch::X86_64;
+/// use stubbing::x86::iced::Code;
+/// use stubbing::x86::asm::*;
+/// use stubbing::x86::relocate::{RelocateError, RelocateOptions, relocate};
+///
+/// let options = RelocateOptions::new();
+/// let mut a = CodeAssembler::new(64).unwrap();
+///
+/// // Code that ends before `min_len` bytes of whole instructions.
+/// let truncated = [0x48, 0x89]; // half a `mov`
+/// let err = relocate::<X86_64>(&mut a, &truncated, 0x1000, 0x2000, 5, &options);
+/// assert!(matches!(err, Err(RelocateError::Decode)));
+///
+/// // `push qword [rip+0]` with its operand out of reach of the new address:
+/// // it uses the stack, so no register can be borrowed to rewrite it.
+/// let push = [0xFF, 0x35, 0, 0, 0, 0];
+/// let err = relocate::<X86_64>(&mut a, &push, 0x7F00_0000_0000, 0x1000, 5, &options);
+/// assert!(matches!(err, Err(RelocateError::Unsupported(Code::Push_rm64))));
+/// ```
 #[derive(Debug, Error)]
 pub enum RelocateError {
     /// Fewer bytes than needed could be decoded into whole instructions.
@@ -48,9 +73,68 @@ pub enum RelocateError {
 }
 
 /// Reads code at an address into a buffer, returning whether it could.
+///
+/// Given to [`RelocateOptions::read_code`]; for code in another process
+/// (or a file), read from there.
+///
+/// ```
+/// use stubbing::x86::relocate::{ReadCode, RelocateOptions};
+///
+/// // Code of a "remote" image, loaded at 0x40_0000.
+/// let image: Vec<u8> = vec![0xC3; 0x100];
+/// let read = |address: u64, buf: &mut [u8]| {
+///     let Some(offset) = address.checked_sub(0x40_0000) else { return false };
+///     match image.get(offset as usize..offset as usize + buf.len()) {
+///         Some(bytes) => {
+///             buf.copy_from_slice(bytes);
+///             true
+///         }
+///         None => false,
+///     }
+/// };
+/// let read: &ReadCode = &read;
+///
+/// let mut buf = [0; 4];
+/// assert!(read(0x40_0010, &mut buf)); // inside the image
+/// assert!(!read(0x1000, &mut buf)); // not code we have: relocated as is
+/// let options = RelocateOptions::new().read_code(read);
+/// # let _ = options;
+/// ```
 pub type ReadCode<'r> = dyn Fn(u64, &mut [u8]) -> bool + 'r;
 
 /// What [`relocate`] needs to know about where the code runs.
+///
+/// Use [`host`](RelocateOptions::host) for code in this process. For other
+/// code, give the ABI's red zone and, for x86 position independent code, a
+/// way to read the helpers it calls:
+///
+/// ```
+/// use stubbing::arch::X86;
+/// use stubbing::x86::asm::*;
+/// use stubbing::x86::iced::{Code, Decoder, DecoderOptions, Register};
+/// use stubbing::x86::relocate::{RelocateOptions, relocate};
+///
+/// // `call __x86.get_pc_thunk.bx` at 0x1000, the thunk at 0x2000.
+/// let code = [0xE8, 0xFB, 0x0F, 0, 0];
+/// let thunk = [0x8B, 0x1C, 0x24, 0xC3]; // mov ebx, [esp]; ret
+/// let read = |address: u64, buf: &mut [u8]| {
+///     let found = address == 0x2000 && buf.len() <= thunk.len();
+///     if found {
+///         buf.copy_from_slice(&thunk[..buf.len()]);
+///     }
+///     found
+/// };
+/// let options = RelocateOptions::new().red_zone(0).read_code(&read);
+///
+/// let mut a = CodeAssembler::new(32).unwrap();
+/// relocate::<X86>(&mut a, &code, 0x1000, 0x8000, 5, &options).unwrap();
+/// let out = a.assemble(0x8000).unwrap();
+///
+/// // The call became `mov ebx, 0x1005`: the address the original saw.
+/// let first = Decoder::with_ip(32, &out, 0x8000, DecoderOptions::NONE).decode();
+/// assert_eq!(first.code(), Code::Mov_r32_imm32);
+/// assert_eq!((first.op0_register(), first.immediate32()), (Register::EBX, 0x1005));
+/// ```
 #[derive(Clone, Copy)]
 pub struct RelocateOptions<'r> {
     red_zone: u64,
@@ -111,6 +195,17 @@ impl RelocateOptions<'static> {
     /// For code in this process: the host ABI's red zone, reading code
     /// straight from memory.
     ///
+    /// See the [crate example](crate#example-relocating-code-into-a-trampoline)
+    /// for relocating a function of this process into a trampoline.
+    ///
+    /// ```
+    /// use stubbing::x86::relocate::RelocateOptions;
+    ///
+    /// let options = unsafe { RelocateOptions::host() };
+    /// # #[cfg(all(target_arch = "x86_64", not(windows)))]
+    /// assert!(format!("{options:?}").contains("red_zone: 128"));
+    /// ```
+    ///
     /// # Safety
     /// The targets of calls in relocated code must be readable.
     pub unsafe fn host() -> Self {
@@ -155,6 +250,31 @@ const SCRATCH_REGISTERS: &[Register] = &[
 /// start of the stub being assembled will do. Relative branches are
 /// re-targeted by the assembler itself, which uses longer forms for
 /// branches that end up out of range.
+///
+/// Instructions that reach data out of range of `to` are rewritten:
+///
+/// ```
+/// use stubbing::arch::X86_64;
+/// use stubbing::x86::asm::*;
+/// use stubbing::x86::iced::{Code, Decoder, DecoderOptions};
+/// use stubbing::x86::relocate::{RelocateOptions, relocate};
+///
+/// // `mov rax, [rip+0x100]` at 0x7F00_0000_0000, relocated to 0x1000.
+/// let code = [0x48, 0x8B, 0x05, 0x00, 0x01, 0, 0];
+/// let mut a = CodeAssembler::new(64).unwrap();
+/// let copied =
+///     relocate::<X86_64>(&mut a, &code, 0x7F00_0000_0000, 0x1000, 5, &RelocateOptions::new())
+///         .unwrap();
+/// assert_eq!(copied, 7);
+///
+/// let out = a.assemble(0x1000).unwrap();
+/// let codes: Vec<Code> = Decoder::with_ip(64, &out, 0x1000, DecoderOptions::NONE)
+///     .into_iter()
+///     .map(|instr| instr.code())
+///     .collect();
+/// // mov rax, 0x7F00_0000_0107; mov rax, [rax]; jmp back (through a pointer)
+/// assert_eq!(codes[..2], [Code::Mov_r64_imm64, Code::Mov_r64_rm64]);
+/// ```
 pub fn relocate<A: X86Family>(
     a: &mut CodeAssembler,
     code: &[u8],
@@ -199,6 +319,23 @@ pub fn relocate<A: X86Family>(
 ///
 /// Reading stops at the end of the page holding byte `min_len`, so it never
 /// touches a page that overwriting `min_len` bytes wouldn't.
+///
+/// ```
+/// use std::ptr::NonNull;
+///
+/// use stubbing::arch::HostArch;
+/// use stubbing::x86::X86Family;
+/// use stubbing::x86::relocate::code_window;
+///
+/// extern "C" fn target() -> u32 {
+///     std::hint::black_box(1)
+/// }
+///
+/// let target = NonNull::new(target as *mut u8).unwrap();
+/// let window = unsafe { code_window::<HostArch>(target, HostArch::MAX_JUMP_LEN) };
+/// assert!(window.len() >= HostArch::MAX_JUMP_LEN);
+/// assert!(window.len() <= HostArch::MAX_JUMP_LEN + HostArch::MAX_INSTRUCTION_LEN);
+/// ```
 ///
 /// # Safety
 /// The pages covering `target..target + min_len` must be readable.

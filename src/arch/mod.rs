@@ -27,14 +27,52 @@ mod x86;
 #[cfg(feature = "x86")]
 pub use x86::{X86, X86_64};
 
-/// The host's instruction set.
+/// The host's instruction set: for code that runs in this process, such as
+/// stubs placed with [`Stub::place`](crate::stub::Stub::place).
+///
+/// ```
+/// use stubbing::arch::{Arch, HostArch};
+///
+/// assert_eq!(HostArch::POINTER_SIZE, size_of::<usize>());
+/// # #[cfg(target_arch = "x86_64")]
+/// assert_eq!(HostArch::NAME, "x86_64");
+/// # #[cfg(target_arch = "x86")]
+/// # assert_eq!(HostArch::NAME, "x86");
+/// ```
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 pub type HostArch = X86_64;
-/// The host's instruction set.
+/// The host's instruction set: for code that runs in this process, such as
+/// stubs placed with [`Stub::place`](crate::stub::Stub::place).
+///
+/// ```
+/// use stubbing::arch::{Arch, HostArch};
+///
+/// assert_eq!(HostArch::POINTER_SIZE, size_of::<usize>());
+/// # #[cfg(target_arch = "x86_64")]
+/// assert_eq!(HostArch::NAME, "x86_64");
+/// # #[cfg(target_arch = "x86")]
+/// # assert_eq!(HostArch::NAME, "x86");
+/// ```
 #[cfg(all(feature = "x86", target_arch = "x86"))]
 pub type HostArch = X86;
 
 /// An instruction set code can be generated for.
+///
+/// Implemented by zero-sized marker types; code generic over it adapts to
+/// the instruction set's pointer size and branch reach:
+///
+/// ```
+/// use stubbing::arch::{Arch, X86, X86_64};
+///
+/// /// Whether `to` can be reached from `from`, or the gap in bytes.
+/// fn reach<A: Arch>(from: u64, to: u64) -> Result<(), u64> {
+///     if A::in_near_range(from, to) { Ok(()) } else { Err(from.abs_diff(to)) }
+/// }
+///
+/// assert_eq!(reach::<X86_64>(0x1000, 0x7FFF_0000_0000), Err(0x7FFE_FFFF_F000));
+/// assert_eq!(reach::<X86>(0x1000, 0xFFFF_0000), Ok(()));
+/// assert_eq!((X86::POINTER_SIZE, X86_64::POINTER_SIZE), (4, 8));
+/// ```
 pub trait Arch: Copy + Debug + Default + Send + Sync + 'static {
     /// A short name, e.g. `"x86_64"`.
     const NAME: &'static str;

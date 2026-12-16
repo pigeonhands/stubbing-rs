@@ -19,6 +19,17 @@ use super::X86Family;
 /// Encode a jump at `ip` to `target`: `jmp rel32` when `target` is in range,
 /// otherwise (x86_64 only) `jmp [rip+0]` with the target straight after it.
 /// Never longer than [`X86Family::MAX_JUMP_LEN`].
+///
+/// The bytes only work at `ip`: write them there, e.g. with a
+/// [`Patch`](crate::patch::Patch) (see the [crate example](crate#example-patching-live-code)).
+///
+/// ```
+/// use stubbing::arch::X86;
+/// use stubbing::x86::jump::jump;
+///
+/// let jmp = jump::<X86>(0x40_1000, 0x40_2000).unwrap();
+/// assert_eq!(jmp, [0xE9, 0xFB, 0x0F, 0, 0]); // jmp rel32, relative to 0x40_1005
+/// ```
 pub fn jump<A: X86Family>(ip: u64, target: u64) -> Result<Vec<u8>, IcedError> {
     let mut a = CodeAssembler::new(A::BITNESS)?;
     if A::in_near_range(ip, target) {

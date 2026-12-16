@@ -1,5 +1,24 @@
 //! Instruction sequences for x86 and x86_64, emitted into a
 //! [`CodeAssembler`].
+//!
+//! Each works for either instruction set and any address, so they suit
+//! code that reaches far away pointers, such as a hook's trampoline.
+//!
+//! ```
+//! # fn main() -> stubbing::Result<()> {
+//! use stubbing::arch::X86_64;
+//! use stubbing::stub::Stub;
+//! use stubbing::x86::emit;
+//!
+//! // Jump through a pointer more than 2GB away from the stub.
+//! let pointer_at = 0x7F00_0000_0000;
+//! let out = Stub::<X86_64>::new()
+//!     .code(move |a, _| Ok(emit::jmp_to_pointer_at::<X86_64>(a, pointer_at)?))
+//!     .assemble(0x1000)?;
+//! assert_eq!(out.bytes()[0], 0x50); // push rax
+//! # Ok(())
+//! # }
+//! ```
 
 use iced_x86::IcedError;
 use iced_x86::code_asm::*;
@@ -18,6 +37,21 @@ use super::X86Family;
 /// ret                   ; pop it and jump there
 /// ```
 /// On x86: `jmp [address]`.
+///
+/// ```
+/// use stubbing::arch::{X86, X86_64};
+/// use stubbing::x86::asm::*;
+/// use stubbing::x86::emit::jmp_to_pointer_at;
+///
+/// let mut a = CodeAssembler::new(32).unwrap();
+/// jmp_to_pointer_at::<X86>(&mut a, 0x1234_5678).unwrap();
+/// assert_eq!(a.assemble(0).unwrap(), [0xFF, 0x25, 0x78, 0x56, 0x34, 0x12]);
+///
+/// let mut a = CodeAssembler::new(64).unwrap();
+/// jmp_to_pointer_at::<X86_64>(&mut a, 0x7F00_0000_0000).unwrap();
+/// let code = a.assemble(0).unwrap();
+/// assert_eq!((code[0], code[code.len() - 1]), (0x50, 0xC3)); // push rax ... ret
+/// ```
 pub fn jmp_to_pointer_at<A: X86Family>(
     a: &mut CodeAssembler,
     address: u64,
@@ -44,6 +78,44 @@ pub fn jmp_to_pointer_at<A: X86Family>(
 /// after:
 /// ```
 /// On x86: `call [address]`.
+///
+/// ```
+/// # fn main() -> stubbing::Result<()> {
+/// use stubbing::arch::HostArch;
+/// use stubbing::arena::DefaultArena;
+/// use stubbing::stub::{Ptr, Stub};
+/// use stubbing::x86::asm::*;
+/// use stubbing::x86::emit::call_pointer_at;
+///
+/// extern "C" fn forty_one() -> u32 {
+///     41
+/// }
+///
+/// static ARENA: DefaultArena = DefaultArena::new();
+///
+/// // Call the function pointer in a slot and return its result plus one.
+/// let mut stub = Stub::<HostArch>::new();
+/// let entry = stub.code_part();
+/// let callee = stub.data(Ptr(forty_one as *const () as u64));
+/// stub.define(entry, move |a, l| {
+///     if cfg!(target_arch = "x86_64") {
+///         a.sub(rsp, 40)?; // shadow space and 16-byte alignment for the callee
+///     }
+///     call_pointer_at::<HostArch>(a, l.addr(callee))?;
+///     if cfg!(target_arch = "x86_64") {
+///         a.add(rsp, 40)?;
+///     }
+///     a.inc(eax)?;
+///     a.ret()?;
+///     Ok(())
+/// });
+///
+/// let placed = stub.place(&ARENA)?;
+/// let f: extern "C" fn() -> u32 = unsafe { placed.entry_fn() };
+/// assert_eq!(f(), 42);
+/// # Ok(())
+/// # }
+/// ```
 pub fn call_pointer_at<A: X86Family>(a: &mut CodeAssembler, address: u64) -> Result<(), IcedError> {
     if A::BITNESS == 32 {
         return a.call(dword_ptr(address));
